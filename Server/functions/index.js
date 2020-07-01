@@ -15,7 +15,7 @@ admin.initializeApp({
 });
 
 //Private keys
-const stripe = require('stripe')("REDACTED");
+const stripe = require('stripe')("REDACTED"); //Secret Key
 var slack = require('slack-notify')('REDACTED');
 //INITIALIZATION END
 

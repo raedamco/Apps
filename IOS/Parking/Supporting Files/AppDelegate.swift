@@ -14,6 +14,7 @@ import Siren
 import UserNotifications
 import Stripe
 import ZendeskCoreSDK
+import DropDown
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -81,6 +82,7 @@ extension AppDelegate {
         GMSPlacesClient.provideAPIKey("REDACTED")
         Stripe.setDefaultPublishableKey("REDACTED")
         style()
+        DropDown.startListeningToKeyboard()
     }
     
     func authAccountConnection(){
