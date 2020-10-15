@@ -17,6 +17,7 @@ admin.initializeApp({
 //Private keys
 const stripe = require('stripe')("REDACTED"); //Secret Key
 var slack = require('slack-notify')('REDACTED');
+var slackTransactionBot = require('slack-notify')('REDACTED');
 //INITIALIZATION END
 
 //-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------//
@@ -406,6 +407,22 @@ exports.createCharge = functions.https.onRequest(async (req, res) => {
                     TransactionID: TransactionDetails.TransactionID
                 }
             }, {merge: true});
+
+            //Send slack message of new finalized transaction
+            await slackTransactionBot.send({
+                'username': 'Transaction Bot',
+                'text': 'Finalized Transaction :tada:',
+                'icon_emoji': ':tada:',
+                'attachments': [{
+                  'color': '#75FF33',
+                  'fields': [{
+                        'title': 'Transaction Information',
+                        'value': "User ID: " + UserData.UID + "\nTime Finalized: " + TimerEnd.toUTCString() + "\nTransaction Amount: $" + (TransactionDetails.Amount/100) + "\nRevenue: $" + parseFloat((TransactionDetails.Amount * 0.07)/100).toFixed(2),
+                        'short': false
+                    }]
+                }]
+            })
+
         } catch(error) {
             return console.log(error);
         }
