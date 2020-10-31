@@ -13,7 +13,7 @@ import Alamofire
 
 var UserData = [User]()
 
-////Get user data from database
+//Get user data from database
 func getUserData(UID: String, completion: @escaping (_ success: Bool) -> Void) {
     database.collection("Users").document("Commuters").collection("Users").document(UID).getDocument { (document, error) in
         if let document = document, document.exists {
@@ -23,7 +23,7 @@ func getUserData(UID: String, completion: @escaping (_ success: Bool) -> Void) {
             guard let UID = data["UUID"] as? String else { return }
             var License = data["Vehicles"] as! [String]
             var Permit = data["Permits"] as? [String:String]
-            guard let StripeID = data["StripeID"] as? String else { return }
+            let StripeID = data["StripeID"] as? String ?? ""
             let Phone = data["Phone"] as? String ?? ""
             
             if License.isEmpty {
