@@ -91,7 +91,7 @@ extension AppDelegate {
         authAccountConnection()
         GMSServices.provideAPIKey("REDACTED")
         GMSPlacesClient.provideAPIKey("REDACTED")
-        Stripe.setDefaultPublishableKey("REDACTED")
+        StripeAPI.defaultPublishableKey = "REDACTED"
         style()
         DropDown.startListeningToKeyboard()
     }
