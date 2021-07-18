@@ -7,7 +7,6 @@
 //
 
 import UIKit
-import GoogleMaps
 import GooglePlaces
 import Firebase
 import Siren
@@ -89,7 +88,6 @@ extension AppDelegate {
         Siren.shared.wail()
         FirebaseApp.configure()
         authAccountConnection()
-        GMSServices.provideAPIKey("REDACTED")
         GMSPlacesClient.provideAPIKey("REDACTED")
         StripeAPI.defaultPublishableKey = "REDACTED"
         style()
@@ -107,7 +105,7 @@ extension AppDelegate {
                             self.window!.rootViewController = TabBarViewController()
                         }
                     }else{
-                        let navigationController = UINavigationController(rootViewController: BetaSignUpView())
+                        let navigationController = UINavigationController(rootViewController: StartViewController())
                         let window = UIWindow(frame: UIScreen.main.bounds)
                         window.rootViewController = navigationController
                         window.makeKeyAndVisible()
