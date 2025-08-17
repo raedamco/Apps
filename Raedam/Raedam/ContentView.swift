@@ -2,60 +2,111 @@
 //  ContentView.swift
 //  Raedam
 //
-//  Created by Omar Waked on 8/16/25.
+//  Created by Omar Waked on 5/15/21.
+//  
 //
 
 import SwiftUI
-import SwiftData
 
+/// Main content view that manages the app's navigation and authentication flow.
+/// 
+/// This view serves as the root view of the application and handles:
+/// - Authentication state management
+/// - Tab-based navigation for authenticated users
+/// - Authentication view for unauthenticated users
+/// - Environment object injection for view models
 struct ContentView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query private var items: [Item]
-
+    
+    // MARK: - Environment Objects
+    
+    /// Authentication view model for managing user authentication state
+    @EnvironmentObject var authViewModel: AuthViewModel
+    
+    /// User preferences for managing app settings
+    @EnvironmentObject var userPreferences: UserPreferences
+    
+    // MARK: - State Properties
+    
+    /// Currently selected tab index
+    @State private var selectedTab = 0
+    
+    // MARK: - Body
+    
     var body: some View {
-        NavigationSplitView {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))")
-                    } label: {
-                        Text(item.timestamp, format: Date.FormatStyle(date: .numeric, time: .standard))
-                    }
-                }
-                .onDelete(perform: deleteItems)
+        Group {
+            if authViewModel.isAuthenticated {
+                authenticatedView
+            } else {
+                authenticationView
             }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
-                }
-                ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
-                    }
-                }
-            }
-        } detail: {
-            Text("Select an item")
+        }
+        .onAppear {
+            checkAuthenticationStatus()
         }
     }
-
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(timestamp: Date())
-            modelContext.insert(newItem)
+    
+    // MARK: - View Components
+    
+    /// View displayed when user is authenticated
+    private var authenticatedView: some View {
+        TabView(selection: $selectedTab) {
+            HomeView()
+                .tabItem {
+                    Label("Home", systemImage: "house")
+                }
+                .tag(0)
+            
+            ParkingView()
+                .tabItem {
+                    Label("Parking", systemImage: "car")
+                }
+                .tag(1)
+            
+            PaymentView()
+                .tabItem {
+                    Label("Payment", systemImage: "creditcard")
+                }
+                .tag(2)
+            
+            SettingsView()
+                .tabItem {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .tag(3)
+        }
+        .accentColor(userPreferences.isDarkModeEnabled ? .white : .blue)
+        .onAppear {
+            loadInitialData()
         }
     }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            for index in offsets {
-                modelContext.delete(items[index])
-            }
+    
+    /// View displayed when user is not authenticated
+    private var authenticationView: some View {
+        AuthView()
+    }
+    
+    // MARK: - Private Methods
+    
+    /// Checks the current authentication status
+    private func checkAuthenticationStatus() {
+        Task {
+            await authViewModel.checkAuthenticationStatus()
         }
+    }
+    
+    /// Loads initial data for authenticated users
+    private func loadInitialData() {
+        // This will be handled by the individual view models
+        // when they receive the environment objects
     }
 }
 
+// MARK: - Preview
+
 #Preview {
     ContentView()
-        .modelContainer(for: Item.self, inMemory: true)
+        .environmentObject(AuthViewModel())
+        .environmentObject(ParkingViewModel())
+        .environmentObject(PaymentViewModel())
+        .environmentObject(UserPreferences())
 }
