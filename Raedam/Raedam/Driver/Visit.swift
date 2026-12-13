@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fictional garages near the demo destination, ordered by hourly rate.
+/// Sample garages within walking distance of Portland State University.
 public enum Garage: String, Codable, Sendable, CaseIterable, Identifiable {
   case riverplace, parkBlocks, campus
   public var id: String { rawValue }
@@ -23,10 +23,14 @@ public enum Garage: String, Codable, Sendable, CaseIterable, Identifiable {
 
   var walkMinutes: Int {
     switch self {
-    case .riverplace: 8
+    case .riverplace: 4
     case .parkBlocks: 6
-    case .campus: 4
+    case .campus: 8
     }
+  }
+
+  static var nearestAvailable: [Garage] {
+    allCases.filter { $0.total > 0 }.sorted { $0.walkMinutes < $1.walkMinutes }
   }
 
   var openings: [Int] {

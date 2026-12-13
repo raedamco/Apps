@@ -132,3 +132,11 @@ private let start = Date(timeIntervalSince1970: 1_700_000_000)
     #expect(throws: DecodingError.self) { try JSONDecoder().decode(Bay.self, from: bytes) }
   }
 }
+
+@Test func finderShowsOpenGaragesByWalkTime() {
+  let options = Garage.nearestAvailable
+  #expect(options.map(\.walkMinutes) == [4, 6, 8])
+  #expect(options.map(\.total) == [36, 14, 7])
+  #expect(options.first == .riverplace)
+  #expect(options.allSatisfy { $0.total > 0 })
+}

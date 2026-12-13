@@ -33,6 +33,11 @@ check_screen() {
     fi
 }
 check_screen 'garage.riverplace'
+check_screen 'CHEMISTRY FINAL'
+if axe describe-ui --udid "$udid" | grep -Fq '$'; then
+    echo "Unexpected price on the garage finder." >&2
+    exit 1
+fi
 xcrun simctl io "$udid" screenshot "$captures/find.png"
 xcrun simctl io "$udid" recordVideo --codec=h264 "$captures/driver.mov" 2>"$captures/recorder.log" &
 recorder=$!
@@ -49,13 +54,13 @@ done
 # Target controls by their accessibility identifiers. Keep each screen
 # readable at normal speed and leave the initial screen ready for another take.
 axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
-    --step "sleep 3.15" \
+    --step "sleep 3.65" \
     --step "tap --id garage.riverplace --hold 0.16" \
-    --step "sleep 2.4"
+    --step "sleep 2.8"
 xcrun simctl io "$udid" screenshot "$captures/levels.png"
 axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
     --step "tap --id level.2 --hold 0.16" \
-    --step "sleep 3.1"
+    --step "sleep 3.6"
 check_screen 'Start parking'
 xcrun simctl io "$udid" screenshot "$captures/arrival.png"
 axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \

@@ -12,8 +12,6 @@ public struct DriverScreen: View {
     self.showHistory = showHistory
   }
 
-  @State private var shortestWalk = false
-
   public var body: some View {
     VStack(alignment: .leading, spacing: 21) {
       HStack {
@@ -90,22 +88,21 @@ public struct DriverScreen: View {
   }
 
   private var finder: some View {
-    let choices = Garage.allCases.sorted {
-      shortestWalk ? $0.walkMinutes < $1.walkMinutes : $0.hourlyCents < $1.hourlyCents
-    }
-    return VStack(alignment: .leading, spacing: 15) {
-      VStack(alignment: .leading, spacing: 6) {
-        Label("PORTLAND, OREGON", systemImage: "location.fill")
-          .font(.system(size: 12, weight: .bold)).tracking(1.2).foregroundStyle(Color.pine)
-        Text("Parking near\nPortland State")
-          .font(.system(size: 40, weight: .bold)).tracking(-1.4).lineSpacing(-3)
+    let choices = Garage.nearestAvailable
+    return VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 9) {
+        Label("CHEMISTRY FINAL", systemImage: "graduationcap.fill")
+          .font(.system(size: 13, weight: .bold)).tracking(1.2).foregroundStyle(Color.pine)
+        Text("Portland State\nUniversity")
+          .font(.system(size: 42, weight: .bold)).tracking(-1.4).lineSpacing(-3)
           .minimumScaleFactor(0.8).lineLimit(2)
       }
-      Picker("Sort garages", selection: $shortestWalk) {
-        Text("Lowest price").tag(false)
-        Text("Shortest walk").tag(true)
+      HStack {
+        Text("Nearest available garages").font(.system(size: 17, weight: .semibold))
+        Spacer()
+        Image(systemName: "figure.walk").font(.system(size: 18, weight: .semibold))
       }
-      .pickerStyle(.segmented).padding(.vertical, 5)
+      .foregroundStyle(Color.muted).padding(.top, 10)
       ForEach(choices) { garage in
         let best = garage == choices.first
         Button {
@@ -119,24 +116,22 @@ public struct DriverScreen: View {
               Image(systemName: "arrow.up.right").font(.system(size: 17, weight: .bold))
             }
             .foregroundStyle(best ? Color.white : .ink)
-            HStack(spacing: 10) {
-              Label("\(garage.walkMinutes) min walk", systemImage: "figure.walk")
+            HStack(alignment: .center, spacing: 10) {
+              HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(garage.walkMinutes) min")
+                  .font(.system(size: 30, weight: .semibold, design: .rounded))
+                Text("walk").font(.system(size: 17, weight: .medium))
+              }
+              .foregroundStyle(best ? Color.signal : .pine)
               Spacer()
               Text("\(garage.total) open")
-                .fontWeight(.semibold)
-                .padding(.horizontal, 10).padding(.vertical, 5)
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
                 .foregroundStyle(best ? Color.ink : .pine)
                 .background(best ? Color.signal : .pine.opacity(0.10), in: Capsule())
             }
-            .font(.system(size: 15)).foregroundStyle(best ? Color.white.opacity(0.85) : .muted)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-              Text(price(garage.hourlyCents))
-                .font(.system(size: 27, weight: .semibold, design: .rounded))
-              Text("/ hour").font(.system(size: 15))
-            }
-            .foregroundStyle(best ? Color.signal : .ink)
           }
-          .padding(.horizontal, 19).padding(.vertical, 15)
+          .padding(.horizontal, 20).padding(.vertical, 20)
           .background(best ? Color.ink : .white, in: RoundedRectangle(cornerRadius: 22))
         }
         .accessibilityIdentifier("garage.\(garage.id)")
@@ -150,7 +145,7 @@ public struct DriverScreen: View {
     VStack(alignment: .leading, spacing: 17) {
       heading(
         "CHOOSE A LEVEL", garage.name,
-        "\(garage.walkMinutes) min walk to Portland State  ·  \(price(garage.hourlyCents))/hr")
+        "\(garage.walkMinutes) min walk to Portland State University")
       HStack(alignment: .firstTextBaseline) {
         Text("\(garage.total)").font(.system(size: 42, weight: .bold, design: .rounded))
           .foregroundStyle(Color.signal)
