@@ -9,6 +9,5 @@ let package = Package(
     .target(name: "Raedam", path: "Raedam/Raedam/Driver"),
     .executableTarget(name: "DriverDemo", dependencies: ["Raedam"], path: "Tools/DriverDemo"),
     .testTarget(name: "DriverTests", dependencies: ["Raedam"]),
-    .executableTarget(name: "Screenshots", dependencies: ["Raedam"], path: "Tools/Screenshots"),
   ]
 )

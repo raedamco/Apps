@@ -45,11 +45,11 @@ public struct Wordmark: View {
   }
 }
 
-/// A schematic of the garage rather than a network map or the device's location.
+/// Static floor plan for the sample garage. The selected bay matches the session.
 struct GaragePlan: View {
   var body: some View {
     Canvas { context, size in
-      context.translateBy(x: size.width / 2, y: size.height / 2)
+      context.translateBy(x: size.width / 2, y: size.height / 2 - 14)
       context.rotate(by: .degrees(-12))
       let mark = Color.white.opacity(0.32)
       for row in [-1, 1] {
@@ -62,9 +62,16 @@ struct GaragePlan: View {
           if selected {
             context.fill(Path(stall.insetBy(dx: 1, dy: 1)), with: .color(.signal.opacity(0.22)))
             context.stroke(Path(stall), with: .color(.signal), lineWidth: 2)
-          }
-          if selected || (index + row * 2) % 3 != 0 {
-            drawCar(&context, at: CGPoint(x: x, y: stall.midY), selected: selected)
+            context.draw(
+              Text(Image(systemName: "mappin.circle.fill"))
+                .font(.system(size: 30)).foregroundColor(.signal),
+              at: CGPoint(x: x, y: stall.midY - 3))
+          } else {
+            let label = (row == 1 ? "B" : "A") + String(12 + index)
+            context.draw(
+              Text(verbatim: label).font(.system(size: 13, weight: .medium, design: .monospaced))
+                .foregroundColor(.white.opacity(0.68)),
+              at: CGPoint(x: x, y: stall.midY))
           }
         }
       }
@@ -87,29 +94,12 @@ struct GaragePlan: View {
         Image(systemName: "arrowtriangle.down.fill").font(.system(size: 18)).foregroundStyle(
           Color.signal)
       }
-      .offset(x: 6, y: -4)
+      .offset(x: 5, y: -16)
     }
     .frame(height: 212)
     .background(Color.ink, in: RoundedRectangle(cornerRadius: 24))
     .clipShape(RoundedRectangle(cornerRadius: 24))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Garage plan, \(Visit.floor), space \(Visit.stall)")
-  }
-
-  private func drawCar(_ context: inout GraphicsContext, at origin: CGPoint, selected: Bool) {
-    let body: Color = selected ? .signal : Color(red: 0.4, green: 0.38, blue: 0.45)
-    let glass: Color = selected ? .ink : .ink.opacity(0.6)
-    var car = context
-    car.translateBy(x: origin.x, y: origin.y)
-    func roundedRect(_ rect: CGRect, _ radius: CGFloat, _ color: Color) {
-      car.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(color))
-    }
-    roundedRect(CGRect(x: -17, y: -35, width: 34, height: 70), 9, body)
-    roundedRect(CGRect(x: -20, y: -13, width: 40, height: 4), 2, body)
-    roundedRect(CGRect(x: -14, y: -22, width: 28, height: 45), 6, glass)
-    roundedRect(CGRect(x: -11, y: -11, width: 22, height: 27), 4, body)
-    for x in [-13, 6] {
-      roundedRect(CGRect(x: x, y: -33, width: 7, height: 3), 2, .white.opacity(0.7))
-    }
   }
 }

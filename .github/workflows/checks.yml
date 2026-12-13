@@ -21,7 +21,7 @@ jobs:
         run: |
           swift build
           swift test
-          swift run Screenshots
+          sh -n Tools/record.sh
       - name: Compile both iOS configurations and asset catalogs
         run: |
           for config in Debug Release; do

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The app and the screenshot renderer share this view and the same session state machine.
+/// The iOS app and macOS driver use the same session state machine.
 public struct DriverScreen: View {
   @Binding var state: DriverState
   let now: Date
@@ -63,6 +63,8 @@ public struct DriverScreen: View {
           .frame(height: 58)
           .background(Color.ink, in: Capsule())
         }
+        .accessibilityLabel(Text(action))
+        .accessibilityIdentifier("visit.advance")
         Text("Demo only. No payment will be taken.")
           .font(.system(size: 13)).foregroundStyle(Color.muted)
           .frame(maxWidth: .infinity)
@@ -130,6 +132,7 @@ public struct DriverScreen: View {
             .padding(.horizontal, 13).frame(minHeight: 44)
             .background(Color.white.opacity(0.14), in: Capsule())
         }
+        .accessibilityIdentifier("visit.skip")
       }
       .padding(.top, 8)
     }
