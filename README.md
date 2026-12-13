@@ -1,239 +1,57 @@
-# Modern Parking App - SwiftUI Edition
+# Raedam · Driver
 
-A completely rebuilt, modern iOS parking application built with the latest iOS technologies and SwiftUI.
+**What if the garage already knew where you parked?** Pull into B12 at Riverplace Garage and the app shows the space, the level and the rate. Start the clock, watch the price change, then end the visit to see the receipt.
 
-## 🚀 Features
+[![Driver and services](https://github.com/raedamco/Apps/actions/workflows/checks.yml/badge.svg)](https://github.com/raedamco/Apps/actions/workflows/checks.yml)
+[**Try the browser demo**](https://raedam-front-facing-website.web.app/#driver) · [Enforcement](https://theory-parking.web.app/) · [Facility operations](https://raedam-internal.web.app/)
 
-### Core Functionality
-- **Modern SwiftUI Interface** - Built entirely with SwiftUI for iOS 17+
-- **User Authentication** - Secure sign-in/sign-up with Firebase integration
-- **Parking Management** - Start, monitor, and end parking sessions
-- **Location Services** - Real-time location tracking and parking spot discovery
-- **Payment Processing** - Secure payment methods with Stripe integration
-- **Bluetooth Connectivity** - Parking validation and sensor integration
+[![A driver parks at B12, advances the meter by three quarter hours and ends the session for $1.50.](docs/driver.gif)](docs/driver.mp4)
 
-### Technical Features
-- **iOS 17+ Support** - Latest iOS features and capabilities
-- **Swift Concurrency** - Modern async/await patterns throughout
-- **Swift Data** - Local data persistence with modern data framework
-- **MVVM Architecture** - Clean, maintainable code structure
-- **Modular Design** - Separate feature modules for scalability
-- **Dark Mode Support** - Automatic theme switching
-- **Accessibility** - Full VoiceOver and accessibility support
+**[Watch the 14-second walkthrough](docs/driver.mp4)** or [play it in your browser](https://raedam-front-facing-website.web.app/media/driver.mp4). The film renders the same SwiftUI screens and pricing code as the app. Tap indicators show how to advance the clock. The garage and card are simulated.
 
-## 📱 Screenshots
+| | | |
+|:---:|:---:|:---:|
+| [![B12 on the garage plan](docs/arrival.png)](docs/arrival.png) | [![Parking time and running cost](docs/parked.png)](docs/parked.png) | [![Receipt for $1.50](docs/receipt.png)](docs/receipt.png) |
+| **Arrive.** Confirm B12 on level 2 and the $2 hourly rate. | **Park.** After 37 minutes and 12 seconds, the meter reads $1.24. | **Leave.** A 45-minute visit costs $1.50. The receipt stays on the device. |
 
-The app includes the following main screens:
-- **Home** - Dashboard with parking status and quick actions
-- **Parking** - Active sessions and parking controls
-- **Payment** - Payment methods and transaction history
-- **Settings** - User preferences and app configuration
-- **Authentication** - Modern sign-in/sign-up flow
+## What it does
 
-## 🛠 Technical Requirements
+- **Remembers where you parked.** The plan highlights the car and its space. This demonstration starts with a sample arrival, independent of the [garage sensor prototype](https://github.com/raedamco/Firmware).
+- **Keeps time in the background.** The meter uses the start time, so a suspended app can catch up on return. Each tap of **Skip 15 min** adds a quarter hour to the visit.
+- **Shows the price as you go.** The app multiplies elapsed seconds by the hourly rate in cents and divides by 3,600. It rounds once to the nearest cent.
+- **Keeps the last 20 receipts.** Open **History** to review past visits or clear the list. The offline demo needs no login, location permission, payment details or network access.
 
-- **iOS Version**: 17.0+
-- **Xcode Version**: 15.0+
-- **Swift Version**: 5.9+
-- **Deployment Target**: iOS 17.0+
+## Status
 
-## 📦 Dependencies
+| Verified | How |
+| --- | --- |
+| Time, price and session history | [Five Swift tests](Tests/DriverTests/VisitTests.swift) cover rounding, background time, restoring a visit, finalizing a receipt and limiting history. |
+| Native interface | The macOS app and [media renderer](Tools/Screenshots) build with Swift 6. The three screens above come from that renderer. |
+| Parking API | [Ten Node.js tests](Server/functions/test/api.test.js) cover input validation, identity, pricing and payment checks. |
+| Server workflow | The [integration test](Server/integration.mjs) uses two local Firebase users to verify profile updates, session isolation, history and concurrent checkout. |
 
-### Swift Package Manager
-- **Firebase** - Authentication, Firestore, Storage, Messaging
-- **Stripe** - Payment processing
-- **Mapbox** - Advanced mapping and navigation
-- **Alamofire** - HTTP networking
-- **Kingfisher** - Image loading and caching
-- **SwiftLocation** - Location services
-- **RxBluetoothKit** - Bluetooth connectivity
+The [iOS build job](https://github.com/raedamco/Apps/actions/workflows/checks.yml) checks Debug and Release builds with the complete asset catalog. Physical-device behavior, live hardware detection, card processing and push delivery remain unverified. The demo makes no charges.
 
-### System Frameworks
-- **SwiftUI** - Modern UI framework
-- **SwiftData** - Local data persistence
-- **CoreLocation** - Location services
-- **MapKit** - Apple Maps integration
-- **CoreBluetooth** - Bluetooth connectivity
-- **UserNotifications** - Push notifications
+## Run the driver
 
-## 🏗 Architecture
+[Open the browser demo](https://raedam-front-facing-website.web.app/#driver) for a quick tour. On macOS 14 or newer with Xcode 16 or newer, run the native interface from the repository root.
 
-### MVVM Pattern
-- **Models** - Swift Data entities for User, ParkingSession, PaymentMethod
-- **ViewModels** - Observable objects managing business logic
-- **Views** - SwiftUI views with declarative UI
-- **Services** - Network and system service abstractions
-
-### Data Flow
-```
-View → ViewModel → Service → API/System
-  ↑                                    ↓
-  ←─────────── State ←─────────────────←
+```sh
+swift run DriverDemo
 ```
 
-### Key Components
-- **AuthViewModel** - User authentication and session management
-- **ParkingViewModel** - Parking session lifecycle management
-- **PaymentViewModel** - Payment processing and method management
-- **LocationService** - Location permissions and tracking
-- **ParkingService** - Parking session API integration
-- **PaymentService** - Stripe payment processing
+On iPhone or iPad, open [Raedam.xcodeproj](Raedam/Raedam.xcodeproj) and select an iOS 17 or newer simulator. Physical devices also need a signing team. The [earlier prototype](Raedam/Raedam/Prototype) is available in Debug builds using the `-Prototype` launch argument. Its map can request location permission. Its built-in account and wallet use fictional data.
 
-## 🚀 Getting Started
+## How it works
 
-### Prerequisites
-1. Install Xcode 15.0 or later
-2. Ensure you have an Apple Developer account
-3. Clone this repository
+[Visit.swift](Raedam/Raedam/Driver/Visit.swift) moves a visit from arrival to an active meter and finally to a receipt. [DriverRoot.swift](Raedam/Raedam/Driver/DriverRoot.swift) stores a local snapshot after each change. [DriverScreen.swift](Raedam/Raedam/Driver/DriverScreen.swift) renders the visit on iOS and macOS.
 
-### Installation
-1. Open `ParkingApp.xcodeproj` in Xcode
-2. Configure your development team in project settings
-3. Add your API keys to `Info.plist`:
-   - Firebase configuration
-   - Stripe publishable key
-   - Mapbox access token
-4. Build and run the project
+| Task | Command from the repository root |
+| --- | --- |
+| Build the desktop host and rendering tool | `swift build` |
+| Run the driver tests | `swift test` |
+| Render the three screenshots | `swift run Screenshots` |
+| Rebuild the MP4 and GIF with FFmpeg | `Tools/record.sh` |
+| Install, lint and test the optional services | `cd Server && npm ci && npm run build` |
 
-### Configuration
-1. **Firebase Setup**:
-   - Create a Firebase project
-   - Add iOS app configuration
-   - Download `GoogleService-Info.plist`
-   - Enable Authentication, Firestore, and Storage
-
-2. **Stripe Setup**:
-   - Create Stripe account
-   - Get publishable key
-   - Configure webhook endpoints
-
-3. **Mapbox Setup**:
-   - Create Mapbox account
-   - Generate access token
-   - Configure map styles
-
-## 📁 Project Structure
-
-```
-ParkingApp/
-├── ParkingAppApp.swift          # App entry point
-├── ContentView.swift            # Main content view
-├── Views/                       # SwiftUI views
-│   ├── HomeView.swift          # Home dashboard
-│   ├── ParkingView.swift       # Parking management
-│   ├── PaymentView.swift       # Payment methods
-│   ├── SettingsView.swift      # App settings
-│   └── AuthView.swift          # Authentication
-├── Models/                      # Data models
-│   └── Models.swift            # Swift Data entities
-├── ViewModels/                  # MVVM view models
-│   └── ViewModels.swift        # Observable objects
-├── Services/                    # Business logic services
-│   └── Services.swift          # API and system services
-├── Assets.xcassets/            # App assets and icons
-└── Info.plist                  # App configuration
-```
-
-## 🔧 Customization
-
-### UI Theming
-- Modify colors in `Assets.xcassets`
-- Update accent colors and app icons
-- Customize SwiftUI modifiers for consistent styling
-
-### Feature Flags
-- Enable/disable features in `ViewModels`
-- Configure service endpoints in `Services`
-- Adjust app behavior in `Info.plist`
-
-### Localization
-- Add new languages to `Info.plist`
-- Create `.strings` files for each language
-- Use `LocalizedStringKey` for text
-
-## 🧪 Testing
-
-### Unit Tests
-- Test ViewModels with mock services
-- Validate data models and business logic
-- Test async operations and error handling
-
-### UI Tests
-- Test user flows and navigation
-- Validate form inputs and validation
-- Test accessibility features
-
-### Integration Tests
-- Test service integrations
-- Validate API responses
-- Test payment processing flows
-
-## 📱 Deployment
-
-### App Store Preparation
-1. Update app version and build number
-2. Configure app icons and screenshots
-3. Set up app store metadata
-4. Test on various device sizes
-
-### Production Configuration
-1. Switch to production API endpoints
-2. Configure production Firebase project
-3. Set up production Stripe account
-4. Enable crash reporting and analytics
-
-## 🔒 Security
-
-### Data Protection
-- User data encrypted at rest
-- Secure network communication (HTTPS/TLS 1.2+)
-- Biometric authentication support
-- Secure key storage in Keychain
-
-### Privacy
-- Minimal data collection
-- User consent for tracking
-- GDPR compliance
-- Privacy policy integration
-
-## 🌟 Future Enhancements
-
-### Planned Features
-- **Apple CarPlay Integration** - Seamless in-car experience
-- **Siri Shortcuts** - Voice-activated parking commands
-- **Widgets** - Quick parking status on home screen
-- **Apple Watch App** - Parking alerts and controls
-- **ARKit Integration** - AR parking spot visualization
-
-### Technical Improvements
-- **SwiftUI 6.0** - Latest framework features
-- **Vision Pro Support** - Spatial computing interface
-- **Machine Learning** - Smart parking predictions
-- **Blockchain Integration** - Decentralized parking payments
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests for new functionality
-5. Submit a pull request
-
-## 📄 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## 📞 Support
-
-- **Documentation**: Check the inline code comments
-- **Issues**: Report bugs via GitHub Issues
-- **Questions**: Open GitHub Discussions
-
-## 🙏 Acknowledgments
-
-- Apple for SwiftUI and iOS frameworks
-- Firebase team for backend services
-- Stripe for payment processing
-- Mapbox for mapping solutions
-- Open source community for libraries and tools
-
+The [service guide](Server/README.md) covers the emulator setup, request format and test boundaries. The [enforcement console](https://github.com/raedamco/Software) and [operations dashboard](https://github.com/raedamco/Admin-Website) use their own sample data.

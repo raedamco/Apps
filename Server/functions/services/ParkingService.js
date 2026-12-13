@@ -1,5 +1,12 @@
-import admin from 'firebase-admin';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { logger } from '../utils/logger.js';
+
+import { HttpError } from '../middleware/http.js';
+
+// Keep rounding identical to the Swift driver, including the half-cent boundary.
+export function costInCents(seconds, hourlyCents) {
+  return Math.round((Math.max(0, seconds) * hourlyCents) / 3600);
+}
 
 class ParkingService {
   constructor() {
@@ -10,145 +17,79 @@ class ParkingService {
   // Lazy getters for services
   get db() {
     if (!this._db) {
-      this._db = admin.firestore();
+      this._db = getFirestore();
     }
     return this._db;
   }
 
   // Start a new parking session
-  async startSession(sessionData) {
-    try {
-      const { uid, location, rate, organization, startTime } = sessionData;
-      
-      const session = {
-        id: this.db.collection('parkingSessions').doc().id,
+  async startSession({ uid, location, rate, organization }) {
+    const user = this.db.collection('users').doc(uid);
+    const globalRef = this.db.collection('parkingSessions').doc();
+    const ref = user.collection('parkingSessions').doc(globalRef.id);
+    const now = Timestamp.now();
+    const session = {
+      id: ref.id,
+      uid,
+      location: { ...location, organization, name: location.name || 'Garage' },
+      rate,
+      startTime: now,
+      status: 'active',
+      estimatedCost: 0,
+      createdAt: now,
+      updatedAt: now
+    };
+    const batch = this.db.batch();
+    batch.create(ref, session);
+    batch.create(globalRef, session);
+    batch.set(
+      user,
+      {
         uid,
-        location: {
-          latitude: location.latitude,
-          longitude: location.longitude,
-          address: location.address,
-          organization,
-          name: location.name || 'Unknown Location',
-          floor: location.floor || null,
-          spot: location.spot || null
-        },
-        rate: parseFloat(rate),
-        startTime: admin.firestore.Timestamp.fromDate(startTime),
-        status: 'active',
-        estimatedCost: 0,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      };
-
-      // Save to user's parking sessions collection
-      await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(session.id)
-        .set(session);
-
-      // Save to global parking sessions collection for analytics
-      await this.db.collection('parkingSessions')
-        .doc(session.id)
-        .set(session);
-
-      // Update user stats
-      await this.db.collection('users').doc(uid).update({
-        'stats.totalSessions': admin.firestore.FieldValue.increment(1),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      });
-
-      logger.info('Parking session started successfully', { 
-        uid, 
-        sessionId: session.id,
-        location: session.location 
-      });
-
-      return session;
-    } catch (error) {
-      logger.error('Error starting parking session', { 
-        uid: sessionData.uid, 
-        error: error.message 
-      });
-      throw new Error(`Failed to start parking session: ${error.message}`);
-    }
+        stats: { totalSessions: FieldValue.increment(1) },
+        updatedAt: now
+      },
+      { merge: true }
+    );
+    await batch.commit();
+    return session;
   }
 
-  // End a parking session and calculate final cost
+  // Retry-safe checkout. Mirrors, totals and the final price change atomically.
   async endSession(sessionId, uid) {
-    try {
-      // Get the session
-      const sessionDoc = await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .get();
-
-      if (!sessionDoc.exists) {
-        throw new Error('Parking session not found');
-      }
-
-      const session = sessionDoc.data();
-      
-      if (session.status !== 'active') {
-        throw new Error('Parking session is not active');
-      }
-
-      const endTime = new Date();
-      const startTime = session.startTime.toDate();
-      const durationMinutes = Math.floor((endTime - startTime) / (1000 * 60));
-      const cost = this._calculateCost(durationMinutes, session.rate);
-
-      const updatedSession = {
-        ...session,
-        endTime: admin.firestore.Timestamp.fromDate(endTime),
-        duration: durationMinutes,
-        cost: parseFloat(cost.toFixed(2)),
+    const user = this.db.collection('users').doc(uid);
+    const ref = user.collection('parkingSessions').doc(sessionId);
+    const globalRef = this.db.collection('parkingSessions').doc(sessionId);
+    return this.db.runTransaction(async transaction => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new HttpError(404, 'Session not found');
+      const visit = snapshot.data();
+      if (visit.status === 'completed' || visit.status === 'paid') return visit;
+      if (visit.status !== 'active') throw new HttpError(409, 'Session is not active');
+      const endTime = Timestamp.now();
+      const durationSeconds = Math.max(0, Math.floor((endTime.toMillis() - visit.startTime.toMillis()) / 1000));
+      const updated = {
+        endTime,
+        durationSeconds,
+        duration: Math.floor(durationSeconds / 60),
+        cost: costInCents(durationSeconds, Math.round(visit.rate * 100)) / 100,
         status: 'completed',
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        updatedAt: endTime
       };
-
-      // Update session in user's collection
-      await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
-
-      // Update session in global collection
-      await this.db.collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
-
-      // Update user stats
-      await this.db.collection('users').doc(uid).update({
-        'stats.sessionsCompleted': admin.firestore.FieldValue.increment(1),
-        'stats.totalSpent': admin.firestore.FieldValue.increment(updatedSession.cost),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      transaction.update(ref, updated);
+      transaction.update(globalRef, updated);
+      transaction.update(user, {
+        'stats.sessionsCompleted': FieldValue.increment(1),
+        updatedAt: endTime
       });
-
-      logger.info('Parking session ended successfully', { 
-        uid, 
-        sessionId,
-        duration: durationMinutes,
-        cost: updatedSession.cost
-      });
-
-      return updatedSession;
-    } catch (error) {
-      logger.error('Error ending parking session', { 
-        uid, 
-        sessionId,
-        error: error.message 
-      });
-      throw new Error(`Failed to end parking session: ${error.message}`);
-    }
+      return { ...visit, ...updated };
+    });
   }
 
   // Get a specific parking session
   async getSession(sessionId, uid) {
     try {
-      const sessionDoc = await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .get();
+      const sessionDoc = await this.db.collection('users').doc(uid).collection('parkingSessions').doc(sessionId).get();
 
       if (!sessionDoc.exists) {
         return null;
@@ -159,12 +100,12 @@ class ParkingService {
         ...sessionDoc.data()
       };
     } catch (error) {
-      logger.error('Error getting parking session', { 
-        uid, 
+      logger.error('Error getting parking session', {
+        uid,
         sessionId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to get parking session: ${error.message}`);
+      throw new Error(`Failed to get parking session: ${error.message}`, { cause: error });
     }
   }
 
@@ -172,17 +113,18 @@ class ParkingService {
   async getUserHistory(uid, options = {}) {
     try {
       const { limit = 20, offset = 0, status = null } = options;
-      
-      let query = this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .orderBy('startTime', 'desc');
+
+      let query = this.db.collection('users').doc(uid).collection('parkingSessions').orderBy('startTime', 'desc');
 
       if (status) {
         query = query.where('status', '==', status);
       }
 
-      const snapshot = await query.limit(limit).offset(offset).get();
-      
+      const snapshot = await query
+        .limit(limit + 1)
+        .offset(offset)
+        .get();
+
       const sessions = [];
       snapshot.forEach(doc => {
         sessions.push({
@@ -192,16 +134,16 @@ class ParkingService {
       });
 
       return {
-        sessions,
-        total: sessions.length,
-        hasMore: sessions.length === limit
+        sessions: sessions.slice(0, limit),
+        total: Math.min(limit, sessions.length),
+        hasMore: sessions.length > limit
       };
     } catch (error) {
-      logger.error('Error getting parking history', { 
-        uid, 
-        error: error.message 
+      logger.error('Error getting parking history', {
+        uid,
+        error: error.message
       });
-      throw new Error(`Failed to get parking history: ${error.message}`);
+      throw new Error(`Failed to get parking history: ${error.message}`, { cause: error });
     }
   }
 
@@ -209,17 +151,14 @@ class ParkingService {
   async extendSession(sessionId, uid, extensionMinutes) {
     try {
       // Get the session
-      const sessionDoc = await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .get();
+      const sessionDoc = await this.db.collection('users').doc(uid).collection('parkingSessions').doc(sessionId).get();
 
       if (!sessionDoc.exists) {
         throw new Error('Parking session not found');
       }
 
       const session = sessionDoc.data();
-      
+
       if (session.status !== 'active') {
         throw new Error('Parking session is not active');
       }
@@ -233,22 +172,17 @@ class ParkingService {
         ...session,
         estimatedCost: parseFloat(newCost.toFixed(2)),
         extensionMinutes: (session.extensionMinutes || 0) + extensionMinutes,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp()
       };
 
       // Update session in user's collection
-      await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
+      await this.db.collection('users').doc(uid).collection('parkingSessions').doc(sessionId).update(updatedSession);
 
       // Update session in global collection
-      await this.db.collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
+      await this.db.collection('parkingSessions').doc(sessionId).update(updatedSession);
 
-      logger.info('Parking session extended successfully', { 
-        uid, 
+      logger.info('Parking session extended successfully', {
+        uid,
         sessionId,
         extensionMinutes,
         newEstimatedCost: newCost
@@ -256,13 +190,13 @@ class ParkingService {
 
       return updatedSession;
     } catch (error) {
-      logger.error('Error extending parking session', { 
-        uid, 
+      logger.error('Error extending parking session', {
+        uid,
         sessionId,
         extensionMinutes,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to extend parking session: ${error.message}`);
+      throw new Error(`Failed to extend parking session: ${error.message}`, { cause: error });
     }
   }
 
@@ -270,17 +204,14 @@ class ParkingService {
   async cancelSession(sessionId, uid) {
     try {
       // Get the session
-      const sessionDoc = await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .get();
+      const sessionDoc = await this.db.collection('users').doc(uid).collection('parkingSessions').doc(sessionId).get();
 
       if (!sessionDoc.exists) {
         throw new Error('Parking session not found');
       }
 
       const session = sessionDoc.data();
-      
+
       if (session.status !== 'active') {
         throw new Error('Parking session is not active');
       }
@@ -288,34 +219,29 @@ class ParkingService {
       const updatedSession = {
         ...session,
         status: 'cancelled',
-        cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        cancelledAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
       };
 
       // Update session in user's collection
-      await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
+      await this.db.collection('users').doc(uid).collection('parkingSessions').doc(sessionId).update(updatedSession);
 
       // Update session in global collection
-      await this.db.collection('parkingSessions')
-        .doc(sessionId)
-        .update(updatedSession);
+      await this.db.collection('parkingSessions').doc(sessionId).update(updatedSession);
 
-      logger.info('Parking session cancelled successfully', { 
-        uid, 
+      logger.info('Parking session cancelled successfully', {
+        uid,
         sessionId
       });
 
       return updatedSession;
     } catch (error) {
-      logger.error('Error cancelling parking session', { 
-        uid, 
+      logger.error('Error cancelling parking session', {
+        uid,
         sessionId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to cancel parking session: ${error.message}`);
+      throw new Error(`Failed to cancel parking session: ${error.message}`, { cause: error });
     }
   }
 
@@ -324,7 +250,8 @@ class ParkingService {
     try {
       // This is a simplified implementation
       // In a real app, you'd use geospatial queries
-      const spotsSnapshot = await this.db.collection('parkingSpots')
+      const spotsSnapshot = await this.db
+        .collection('parkingSpots')
         .where('status', '==', 'available')
         .limit(maxSpots)
         .get();
@@ -351,7 +278,7 @@ class ParkingService {
       // Sort by distance
       spots.sort((a, b) => a.distance - b.distance);
 
-      logger.info('Parking spots found', { 
+      logger.info('Parking spots found', {
         location,
         radius,
         spotsFound: spots.length
@@ -359,11 +286,11 @@ class ParkingService {
 
       return spots;
     } catch (error) {
-      logger.error('Error finding parking spots', { 
+      logger.error('Error finding parking spots', {
         location,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to find parking spots: ${error.message}`);
+      throw new Error(`Failed to find parking spots: ${error.message}`, { cause: error });
     }
   }
 
@@ -372,13 +299,13 @@ class ParkingService {
     try {
       // Get the spot
       const spotDoc = await this.db.collection('parkingSpots').doc(spotId).get();
-      
+
       if (!spotDoc.exists) {
         throw new Error('Parking spot not found');
       }
 
       const spot = spotDoc.data();
-      
+
       if (spot.status !== 'available') {
         throw new Error('Parking spot is not available');
       }
@@ -389,38 +316,39 @@ class ParkingService {
         spotId,
         uid,
         duration,
-        startTime: admin.firestore.Timestamp.fromDate(new Date()),
+        startTime: Timestamp.fromDate(new Date()),
         status: 'reserved',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        createdAt: FieldValue.serverTimestamp()
       };
 
       // Save reservation
       await this.db.collection('reservations').doc(reservation.id).set(reservation);
 
       // Update spot status
-      await this.db.collection('parkingSpots').doc(spotId).update({
-        status: 'reserved',
-        reservedBy: uid,
-        reservedUntil: admin.firestore.Timestamp.fromDate(
-          new Date(Date.now() + duration * 60 * 1000)
-        ),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      });
+      await this.db
+        .collection('parkingSpots')
+        .doc(spotId)
+        .update({
+          status: 'reserved',
+          reservedBy: uid,
+          reservedUntil: Timestamp.fromDate(new Date(Date.now() + duration * 60 * 1000)),
+          updatedAt: FieldValue.serverTimestamp()
+        });
 
-      logger.info('Parking spot reserved successfully', { 
-        uid, 
+      logger.info('Parking spot reserved successfully', {
+        uid,
         spotId,
         duration
       });
 
       return reservation;
     } catch (error) {
-      logger.error('Error reserving parking spot', { 
-        uid, 
+      logger.error('Error reserving parking spot', {
+        uid,
         spotId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to reserve parking spot: ${error.message}`);
+      throw new Error(`Failed to reserve parking spot: ${error.message}`, { cause: error });
     }
   }
 
@@ -435,14 +363,14 @@ class ParkingService {
     const R = 6371; // Earth's radius in kilometers
     const dLat = this._toRadians(lat2 - lat1);
     const dLon = this._toRadians(lon2 - lon1);
-    
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-              Math.cos(this._toRadians(lat1)) * Math.cos(this._toRadians(lat2)) *
-              Math.sin(dLon / 2) * Math.sin(dLon / 2);
-    
+
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(this._toRadians(lat1)) * Math.cos(this._toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     const distance = R * c;
-    
+
     return distance * 1000; // Convert to meters
   }
 

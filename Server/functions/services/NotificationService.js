@@ -1,4 +1,5 @@
-import admin from 'firebase-admin';
+import { getMessaging } from 'firebase-admin/messaging';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { logger } from '../utils/logger.js';
 
 class NotificationService {
@@ -11,14 +12,14 @@ class NotificationService {
   // Lazy getters for services
   get db() {
     if (!this._db) {
-      this._db = admin.firestore();
+      this._db = getFirestore();
     }
     return this._db;
   }
 
   get messaging() {
     if (!this._messaging) {
-      this._messaging = admin.messaging();
+      this._messaging = getMessaging();
     }
     return this._messaging;
   }
@@ -27,7 +28,7 @@ class NotificationService {
   async sendWelcomeNotification(user) {
     try {
       const notification = {
-        title: 'Welcome to Parking App! 🎉',
+        title: 'Welcome to Raedam',
         body: 'Thank you for joining us. Start parking smarter today!',
         data: {
           type: 'welcome',
@@ -54,9 +55,12 @@ class NotificationService {
 
       // Send to user's FCM token if available
       const userProfile = await this.db.collection('users').doc(user.uid).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -67,15 +71,15 @@ class NotificationService {
         title: notification.title,
         body: notification.body,
         data: notification.data,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
       logger.info('Welcome notification sent successfully', { uid: user.uid });
     } catch (error) {
-      logger.error('Error sending welcome notification', { 
-        uid: user.uid, 
-        error: error.message 
+      logger.error('Error sending welcome notification', {
+        uid: user.uid,
+        error: error.message
       });
       // Don't throw error as this is not critical
     }
@@ -85,7 +89,9 @@ class NotificationService {
   async sendSessionCompletionNotification(userId, sessionId) {
     try {
       // Get session details
-      const sessionDoc = await this.db.collection('users').doc(userId)
+      const sessionDoc = await this.db
+        .collection('users')
+        .doc(userId)
         .collection('parkingSessions')
         .doc(sessionId)
         .get();
@@ -95,11 +101,12 @@ class NotificationService {
       }
 
       const session = sessionDoc.data();
-      
+
       const notification = {
         title: 'Parking Session Complete! 🚗',
-        body: `Your ${session.duration} minute session at ${session.location.name} is complete. ` +
-              'Total cost: $${session.cost}',
+        body:
+          `Your ${session.duration} minute session at ${session.location.name} is complete. ` +
+          `Total cost: $${session.cost.toFixed(2)}`,
         data: {
           type: 'session_complete',
           sessionId,
@@ -128,9 +135,12 @@ class NotificationService {
 
       // Send to user's FCM token
       const userProfile = await this.db.collection('users').doc(userId).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -142,16 +152,16 @@ class NotificationService {
         body: notification.body,
         data: notification.data,
         sessionId,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
-      logger.info('Session completion notification sent', { userId, sessionId });
+      logger.info('Session completion notification recorded', { userId, sessionId });
     } catch (error) {
-      logger.error('Error sending session completion notification', { 
-        userId, 
+      logger.error('Error sending session completion notification', {
+        userId,
         sessionId,
-        error: error.message 
+        error: error.message
       });
     }
   }
@@ -160,17 +170,14 @@ class NotificationService {
   async sendPaymentSuccessNotification(userId, paymentId) {
     try {
       // Get payment details
-      const paymentDoc = await this.db.collection('users').doc(userId)
-        .collection('payments')
-        .doc(paymentId)
-        .get();
+      const paymentDoc = await this.db.collection('users').doc(userId).collection('payments').doc(paymentId).get();
 
       if (!paymentDoc.exists) {
         throw new Error('Payment not found');
       }
 
       const payment = paymentDoc.data();
-      
+
       const notification = {
         title: 'Payment Successful! 💳',
         body: `Your payment of $${payment.amount} has been processed successfully.`,
@@ -201,9 +208,12 @@ class NotificationService {
 
       // Send to user's FCM token
       const userProfile = await this.db.collection('users').doc(userId).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -215,16 +225,16 @@ class NotificationService {
         body: notification.body,
         data: notification.data,
         paymentId,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
-      logger.info('Payment success notification sent', { userId, paymentId });
+      logger.info('Payment success notification recorded', { userId, paymentId });
     } catch (error) {
-      logger.error('Error sending payment success notification', { 
-        userId, 
+      logger.error('Error sending payment success notification', {
+        userId,
         paymentId,
-        error: error.message 
+        error: error.message
       });
     }
   }
@@ -262,9 +272,12 @@ class NotificationService {
 
       // Send to user's FCM token
       const userProfile = await this.db.collection('users').doc(userId).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -277,16 +290,16 @@ class NotificationService {
         data: notification.data,
         paymentId,
         reason,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
       logger.info('Payment failure notification sent', { userId, paymentId, reason });
     } catch (error) {
-      logger.error('Error sending payment failure notification', { 
-        userId, 
+      logger.error('Error sending payment failure notification', {
+        userId,
         paymentId,
-        error: error.message 
+        error: error.message
       });
     }
   }
@@ -295,7 +308,9 @@ class NotificationService {
   async sendParkingReminderNotification(userId, sessionId) {
     try {
       // Get session details
-      const sessionDoc = await this.db.collection('users').doc(userId)
+      const sessionDoc = await this.db
+        .collection('users')
+        .doc(userId)
         .collection('parkingSessions')
         .doc(sessionId)
         .get();
@@ -305,11 +320,12 @@ class NotificationService {
       }
 
       const session = sessionDoc.data();
-      
+
       const notification = {
         title: 'Parking Reminder ⏰',
-        body: `Your parking session at ${session.location.name} is still active. ` +
-              'Don\'t forget to end it when you\'re done!',
+        body:
+          `Your parking session at ${session.location.name} is still active. ` +
+          "Don't forget to end it when you're done!",
         data: {
           type: 'parking_reminder',
           sessionId,
@@ -337,9 +353,12 @@ class NotificationService {
 
       // Send to user's FCM token
       const userProfile = await this.db.collection('users').doc(userId).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -351,16 +370,16 @@ class NotificationService {
         body: notification.body,
         data: notification.data,
         sessionId,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
       logger.info('Parking reminder notification sent', { userId, sessionId });
     } catch (error) {
-      logger.error('Error sending parking reminder notification', { 
-        userId, 
+      logger.error('Error sending parking reminder notification', {
+        userId,
         sessionId,
-        error: error.message 
+        error: error.message
       });
     }
   }
@@ -397,9 +416,12 @@ class NotificationService {
 
       // Send to user's FCM token
       const userProfile = await this.db.collection('users').doc(userId).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
@@ -410,16 +432,16 @@ class NotificationService {
         title: notification.title,
         body: notification.body,
         data: notification.data,
-        status: 'sent',
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        status: process.env.FUNCTIONS_EMULATOR === 'true' ? 'simulated' : 'sent',
+        createdAt: FieldValue.serverTimestamp()
       });
 
       logger.info('Promotional notification sent', { userId, title });
     } catch (error) {
-      logger.error('Error sending promotional notification', { 
-        userId, 
+      logger.error('Error sending promotional notification', {
+        userId,
         title,
-        error: error.message 
+        error: error.message
       });
     }
   }
@@ -428,7 +450,7 @@ class NotificationService {
   async sendBulkNotification(userIds, title, body, data = {}) {
     try {
       const results = [];
-      
+
       for (const userId of userIds) {
         try {
           await this.sendPromotionalNotification(userId, title, body, data);
@@ -441,7 +463,7 @@ class NotificationService {
       // Store bulk notification record
       await this._storeBulkNotification(userIds, title, body, data, results);
 
-      logger.info('Bulk notification completed', { 
+      logger.info('Bulk notification completed', {
         totalUsers: userIds.length,
         successful: results.filter(r => r.status === 'success').length,
         failed: results.filter(r => r.status === 'failed').length
@@ -449,9 +471,9 @@ class NotificationService {
 
       return results;
     } catch (error) {
-      logger.error('Error sending bulk notification', { 
+      logger.error('Error sending bulk notification', {
         userIds,
-        error: error.message 
+        error: error.message
       });
       throw error;
     }
@@ -462,14 +484,14 @@ class NotificationService {
     try {
       await this.db.collection('users').doc(userId).update({
         fcmToken,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp()
       });
 
       logger.info('FCM token updated', { userId });
     } catch (error) {
-      logger.error('Error updating FCM token', { 
-        userId, 
-        error: error.message 
+      logger.error('Error updating FCM token', {
+        userId,
+        error: error.message
       });
       throw error;
     }
@@ -479,17 +501,15 @@ class NotificationService {
   async getNotificationHistory(userId, options = {}) {
     try {
       const { limit = 20, offset = 0, type = null } = options;
-      
-      let query = this.db.collection('users').doc(userId)
-        .collection('notifications')
-        .orderBy('createdAt', 'desc');
+
+      let query = this.db.collection('users').doc(userId).collection('notifications').orderBy('createdAt', 'desc');
 
       if (type) {
         query = query.where('type', '==', type);
       }
 
       const snapshot = await query.limit(limit).offset(offset).get();
-      
+
       const notifications = [];
       snapshot.forEach(doc => {
         notifications.push({
@@ -504,9 +524,9 @@ class NotificationService {
         hasMore: notifications.length === limit
       };
     } catch (error) {
-      logger.error('Error getting notification history', { 
-        userId, 
-        error: error.message 
+      logger.error('Error getting notification history', {
+        userId,
+        error: error.message
       });
       throw error;
     }
@@ -515,20 +535,17 @@ class NotificationService {
   // Mark notification as read
   async markNotificationAsRead(userId, notificationId) {
     try {
-      await this.db.collection('users').doc(userId)
-        .collection('notifications')
-        .doc(notificationId)
-        .update({
-          read: true,
-          readAt: admin.firestore.FieldValue.serverTimestamp()
-        });
+      await this.db.collection('users').doc(userId).collection('notifications').doc(notificationId).update({
+        read: true,
+        readAt: FieldValue.serverTimestamp()
+      });
 
       logger.info('Notification marked as read', { userId, notificationId });
     } catch (error) {
-      logger.error('Error marking notification as read', { 
-        userId, 
+      logger.error('Error marking notification as read', {
+        userId,
         notificationId,
-        error: error.message 
+        error: error.message
       });
       throw error;
     }
@@ -537,17 +554,14 @@ class NotificationService {
   // Delete notification
   async deleteNotification(userId, notificationId) {
     try {
-      await this.db.collection('users').doc(userId)
-        .collection('notifications')
-        .doc(notificationId)
-        .delete();
+      await this.db.collection('users').doc(userId).collection('notifications').doc(notificationId).delete();
 
       logger.info('Notification deleted', { userId, notificationId });
     } catch (error) {
-      logger.error('Error deleting notification', { 
-        userId, 
+      logger.error('Error deleting notification', {
+        userId,
         notificationId,
-        error: error.message 
+        error: error.message
       });
       throw error;
     }
@@ -584,18 +598,21 @@ class NotificationService {
 
       // Send to user's FCM token if available
       const userProfile = await this.db.collection('users').doc(user.uid).get();
-      if (userProfile.exists && userProfile.data().fcmToken) {
+      if (process.env.FUNCTIONS_EMULATOR !== 'true' && userProfile.exists && userProfile.data().fcmToken) {
         await this.messaging.send({
-          ...notification,
+          notification: { title: notification.title, body: notification.body },
+          data: notification.data,
+          android: notification.android,
+          apns: notification.apns,
           token: userProfile.data().fcmToken
         });
       }
 
       logger.info('Deletion notification sent', { uid: user.uid });
     } catch (error) {
-      logger.error('Error sending deletion notification', { 
-        uid: user.uid, 
-        error: error.message 
+      logger.error('Error sending deletion notification', {
+        uid: user.uid,
+        error: error.message
       });
       // Don't throw error as this is not critical
     }
@@ -604,13 +621,11 @@ class NotificationService {
   // Store notification in database
   async _storeNotification(userId, notificationData) {
     try {
-      await this.db.collection('users').doc(userId)
-        .collection('notifications')
-        .add(notificationData);
+      await this.db.collection('users').doc(userId).collection('notifications').add(notificationData);
     } catch (error) {
-      logger.error('Error storing notification', { 
-        userId, 
-        error: error.message 
+      logger.error('Error storing notification', {
+        userId,
+        error: error.message
       });
       // Don't throw error as this is not critical
     }
@@ -625,11 +640,11 @@ class NotificationService {
         body,
         data,
         results,
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        createdAt: FieldValue.serverTimestamp()
       });
     } catch (error) {
-      logger.error('Error storing bulk notification record', { 
-        error: error.message 
+      logger.error('Error storing bulk notification record', {
+        error: error.message
       });
       // Don't throw error as this is not critical
     }

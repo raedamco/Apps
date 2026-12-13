@@ -1,6 +1,19 @@
-import admin from 'firebase-admin';
-import Stripe from 'stripe';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { testClient } from '../utils/payments.js';
 import { logger } from '../utils/logger.js';
+
+import { HttpError } from '../middleware/http.js';
+
+export function matchesPayment(intent, record) {
+  return (
+    intent.livemode === false &&
+    intent.id === record.id &&
+    intent.metadata?.firebase_uid === record.uid &&
+    intent.metadata?.session_id === record.sessionId &&
+    intent.currency === record.currency &&
+    intent.amount === Math.round(record.amount * 100)
+  );
+}
 
 class PaymentService {
   constructor() {
@@ -12,158 +25,107 @@ class PaymentService {
   // Lazy getters for services
   get db() {
     if (!this._db) {
-      this._db = admin.firestore();
+      this._db = getFirestore();
     }
     return this._db;
   }
 
   get stripe() {
     if (!this._stripe) {
-      this._stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-        apiVersion: '2023-10-16'
-      });
+      this._stripe = testClient();
     }
     return this._stripe;
   }
 
-  // Create a payment intent for a parking session
-  async createPaymentIntent(paymentData) {
-    try {
-      const { uid, sessionId, paymentMethodId } = paymentData;
-      
-      // Get user profile to get Stripe customer ID
-      const userProfile = await this.db.collection('users').doc(uid).get();
-      if (!userProfile.exists) {
-        throw new Error('User profile not found');
-      }
+  async createPaymentIntent({ uid, sessionId, paymentMethodId }) {
+    const userRef = this.db.collection('users').doc(uid);
+    const sessionRef = userRef.collection('parkingSessions').doc(sessionId);
+    const [user, visit, method] = await Promise.all([
+      userRef.get(),
+      sessionRef.get(),
+      userRef.collection('paymentMethods').doc(paymentMethodId).get()
+    ]);
+    const customer = user.data()?.stripeCustomerId;
+    if (!customer || !method.exists || !visit.exists) throw new HttpError(404, 'Payment details unavailable');
+    const session = visit.data();
+    if (session.status !== 'completed') throw new HttpError(409, 'Complete parking first');
+    const amount = Math.round(session.cost * 100);
+    if (amount < 50) throw new HttpError(400, 'Demo total is below the test charge minimum');
 
-      const user = userProfile.data();
-      if (!user.stripeCustomerId) {
-        throw new Error('User does not have a Stripe customer account');
-      }
-
-      // Get parking session to calculate amount
-      const sessionDoc = await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .get();
-
-      if (!sessionDoc.exists) {
-        throw new Error('Parking session not found');
-      }
-
-      const session = sessionDoc.data();
-      if (session.status !== 'completed') {
-        throw new Error('Parking session must be completed before payment');
-      }
-
-      const amount = Math.round(session.cost * 100); // Convert to cents
-      
-      // Create payment intent
-      const paymentIntent = await this.stripe.paymentIntents.create({
+    const intent = await this.stripe.paymentIntents.create(
+      {
         amount,
         currency: 'usd',
-        customer: user.stripeCustomerId,
+        customer,
         payment_method: paymentMethodId,
-        confirm: false,
-        description: `Parking session at ${session.location.name}`,
-        metadata: {
-          firebase_uid: uid,
-          session_id: sessionId,
-          location: session.location.name,
-          duration: session.duration.toString(),
-          rate: session.rate.toString()
-        }
-      });
+        payment_method_types: ['card'],
+        metadata: { firebase_uid: uid, session_id: sessionId }
+      },
+      { idempotencyKey: ['parking', uid, sessionId].join('-') }
+    );
 
-      // Store payment intent in database
-      const paymentRecord = {
-        id: paymentIntent.id,
-        uid,
-        sessionId,
-        amount: session.cost,
-        currency: 'usd',
-        status: 'pending',
-        stripePaymentIntentId: paymentIntent.id,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      };
-
-      await this.db.collection('users').doc(uid)
-        .collection('payments')
-        .doc(paymentIntent.id)
-        .set(paymentRecord);
-
-      // Also store in global payments collection
-      await this.db.collection('payments')
-        .doc(paymentIntent.id)
-        .set(paymentRecord);
-
-      logger.info('Payment intent created successfully', { 
-        uid, 
-        sessionId,
-        paymentIntentId: paymentIntent.id,
-        amount: session.cost 
-      });
-
-      return paymentIntent;
-    } catch (error) {
-      logger.error('Error creating payment intent', { 
-        uid: paymentData.uid, 
-        sessionId: paymentData.sessionId,
-        error: error.message 
-      });
-      throw new Error(`Failed to create payment intent: ${error.message}`);
-    }
+    const paymentRef = userRef.collection('payments').doc(intent.id);
+    const record = {
+      id: intent.id,
+      uid,
+      sessionId,
+      amount: session.cost,
+      currency: 'usd',
+      status: 'pending',
+      stripePaymentIntentId: intent.id,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    };
+    await this.db.runTransaction(async transaction => {
+      const existing = await transaction.get(paymentRef);
+      if (existing.exists) return;
+      transaction.create(paymentRef, record);
+      transaction.create(this.db.collection('payments').doc(intent.id), record);
+    });
+    return { id: intent.id, status: intent.status, amount: intent.amount, currency: intent.currency };
   }
 
-  // Confirm a payment intent
-  async confirmPayment(paymentData) {
-    try {
-      const { uid, sessionId, paymentIntentId } = paymentData;
-      
-      // Get payment intent from Stripe
-      const paymentIntent = await this.stripe.paymentIntents.retrieve(paymentIntentId);
-      
-      if (paymentIntent.status === 'succeeded') {
-        // Payment already succeeded, just update our records
-        await this._updatePaymentStatus(uid, paymentIntentId, 'succeeded');
-        return this._getPaymentRecord(uid, paymentIntentId);
-      }
-
-      // Confirm the payment intent
-      const confirmedIntent = await this.stripe.paymentIntents.confirm(paymentIntentId);
-      
-      if (confirmedIntent.status === 'succeeded') {
-        // Update payment status in database
-        await this._updatePaymentStatus(uid, paymentIntentId, 'succeeded');
-        
-        // Update parking session status
-        await this._updateSessionStatus(uid, sessionId, 'paid');
-        
-        // Update user stats
-        await this._updateUserStats(uid, confirmedIntent.amount / 100);
-        
-        logger.info('Payment confirmed successfully', { 
-          uid, 
-          sessionId,
-          paymentIntentId,
-          amount: confirmedIntent.amount / 100
-        });
-
-        return this._getPaymentRecord(uid, paymentIntentId);
-      } else {
-        throw new Error(`Payment confirmation failed: ${confirmedIntent.status}`);
-      }
-    } catch (error) {
-      logger.error('Error confirming payment', { 
-        uid: paymentData.uid, 
-        sessionId: paymentData.sessionId,
-        paymentIntentId: paymentData.paymentIntentId,
-        error: error.message 
-      });
-      throw new Error(`Failed to confirm payment: ${error.message}`);
+  async confirmPayment({ uid, sessionId, paymentIntentId }) {
+    const userRef = this.db.collection('users').doc(uid);
+    const paymentRef = userRef.collection('payments').doc(paymentIntentId);
+    const sessionRef = userRef.collection('parkingSessions').doc(sessionId);
+    const record = (await paymentRef.get()).data();
+    if (!record || record.sessionId !== sessionId || record.uid !== uid) {
+      throw new HttpError(404, 'Payment unavailable');
     }
+    if (record.status === 'succeeded') return record;
+    const intent = await this.stripe.paymentIntents.retrieve(paymentIntentId);
+    if (!matchesPayment(intent, record)) throw new HttpError(409, 'Payment mismatch');
+    const confirmed =
+      intent.status === 'succeeded'
+        ? intent
+        : await this.stripe.paymentIntents.confirm(
+            paymentIntentId,
+            {},
+            { idempotencyKey: 'confirm-' + paymentIntentId }
+          );
+    if (confirmed.status !== 'succeeded') throw new HttpError(409, 'Confirmation incomplete');
+
+    await this.db.runTransaction(async transaction => {
+      const [payment, visit] = await Promise.all([transaction.get(paymentRef), transaction.get(sessionRef)]);
+      if (payment.data()?.status === 'succeeded') return;
+      if (payment.data()?.status !== 'pending' || visit.data()?.status !== 'completed') {
+        throw new HttpError(409, 'Session already settled');
+      }
+      const updatedAt = FieldValue.serverTimestamp();
+      const paid = { status: 'paid', updatedAt };
+      const succeeded = { status: 'succeeded', updatedAt };
+      transaction.update(paymentRef, succeeded);
+      transaction.update(this.db.collection('payments').doc(paymentIntentId), succeeded);
+      transaction.update(sessionRef, paid);
+      transaction.update(this.db.collection('parkingSessions').doc(sessionId), paid);
+      transaction.update(userRef, {
+        'stats.totalSpent': FieldValue.increment(record.amount),
+        'stats.paymentsCompleted': FieldValue.increment(1),
+        updatedAt
+      });
+    });
+    return (await paymentRef.get()).data();
   }
 
   // Get user's payment methods
@@ -198,11 +160,11 @@ class PaymentService {
         isDefault: method.metadata.isDefault === 'true'
       }));
     } catch (error) {
-      logger.error('Error getting user payment methods', { 
-        uid, 
-        error: error.message 
+      logger.error('Error getting user payment methods', {
+        uid,
+        error: error.message
       });
-      throw new Error(`Failed to get payment methods: ${error.message}`);
+      throw new Error(`Failed to get payment methods: ${error.message}`, { cause: error });
     }
   }
 
@@ -210,7 +172,7 @@ class PaymentService {
   async addPaymentMethod(paymentData) {
     try {
       const { uid, paymentMethodId, setAsDefault = false } = paymentData;
-      
+
       // Get user profile to get Stripe customer ID
       const userProfile = await this.db.collection('users').doc(uid).get();
       if (!userProfile.exists) {
@@ -238,7 +200,7 @@ class PaymentService {
 
       // Get the payment method details
       const paymentMethod = await this.stripe.paymentMethods.retrieve(paymentMethodId);
-      
+
       // Store in user's payment methods collection
       const methodRecord = {
         id: paymentMethod.id,
@@ -250,28 +212,25 @@ class PaymentService {
           expYear: paymentMethod.card.exp_year
         },
         isDefault: setAsDefault,
-        createdAt: admin.firestore.FieldValue.serverTimestamp()
+        createdAt: FieldValue.serverTimestamp()
       };
 
-      await this.db.collection('users').doc(uid)
-        .collection('paymentMethods')
-        .doc(paymentMethod.id)
-        .set(methodRecord);
+      await this.db.collection('users').doc(uid).collection('paymentMethods').doc(paymentMethod.id).set(methodRecord);
 
-      logger.info('Payment method added successfully', { 
-        uid, 
+      logger.info('Payment method added successfully', {
+        uid,
         paymentMethodId: paymentMethod.id,
-        setAsDefault 
+        setAsDefault
       });
 
       return methodRecord;
     } catch (error) {
-      logger.error('Error adding payment method', { 
-        uid: paymentData.uid, 
+      logger.error('Error adding payment method', {
+        uid: paymentData.uid,
         paymentMethodId: paymentData.paymentMethodId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to add payment method: ${error.message}`);
+      throw new Error(`Failed to add payment method: ${error.message}`, { cause: error });
     }
   }
 
@@ -289,26 +248,25 @@ class PaymentService {
         throw new Error('User does not have a Stripe customer account');
       }
 
+      const method = await this.stripe.paymentMethods.retrieve(paymentMethodId);
+      if (method.customer !== user.stripeCustomerId) throw new Error('Payment method unavailable');
       // Detach payment method from customer
       await this.stripe.paymentMethods.detach(paymentMethodId);
 
       // Remove from user's payment methods collection
-      await this.db.collection('users').doc(uid)
-        .collection('paymentMethods')
-        .doc(paymentMethodId)
-        .delete();
+      await this.db.collection('users').doc(uid).collection('paymentMethods').doc(paymentMethodId).delete();
 
-      logger.info('Payment method removed successfully', { 
-        uid, 
-        paymentMethodId 
+      logger.info('Payment method removed successfully', {
+        uid,
+        paymentMethodId
       });
     } catch (error) {
-      logger.error('Error removing payment method', { 
-        uid, 
+      logger.error('Error removing payment method', {
+        uid,
         paymentMethodId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to remove payment method: ${error.message}`);
+      throw new Error(`Failed to remove payment method: ${error.message}`, { cause: error });
     }
   }
 
@@ -334,9 +292,7 @@ class PaymentService {
       });
 
       // Update all payment methods to remove default flag
-      const paymentMethodsSnapshot = await this.db.collection('users').doc(uid)
-        .collection('paymentMethods')
-        .get();
+      const paymentMethodsSnapshot = await this.db.collection('users').doc(uid).collection('paymentMethods').get();
 
       const batch = this.db.batch();
       paymentMethodsSnapshot.forEach(doc => {
@@ -344,26 +300,23 @@ class PaymentService {
       });
 
       // Set the specified method as default
-      batch.update(
-        this.db.collection('users').doc(uid)
-          .collection('paymentMethods')
-          .doc(paymentMethodId),
-        { isDefault: true }
-      );
+      batch.update(this.db.collection('users').doc(uid).collection('paymentMethods').doc(paymentMethodId), {
+        isDefault: true
+      });
 
       await batch.commit();
 
-      logger.info('Default payment method updated', { 
-        uid, 
-        paymentMethodId 
+      logger.info('Default payment method updated', {
+        uid,
+        paymentMethodId
       });
     } catch (error) {
-      logger.error('Error setting default payment method', { 
-        uid, 
+      logger.error('Error setting default payment method', {
+        uid,
         paymentMethodId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to set default payment method: ${error.message}`);
+      throw new Error(`Failed to set default payment method: ${error.message}`, { cause: error });
     }
   }
 
@@ -371,17 +324,15 @@ class PaymentService {
   async getPaymentHistory(uid, options = {}) {
     try {
       const { limit = 20, offset = 0, status = null } = options;
-      
-      let query = this.db.collection('users').doc(uid)
-        .collection('payments')
-        .orderBy('createdAt', 'desc');
+
+      let query = this.db.collection('users').doc(uid).collection('payments').orderBy('createdAt', 'desc');
 
       if (status) {
         query = query.where('status', '==', status);
       }
 
       const snapshot = await query.limit(limit).offset(offset).get();
-      
+
       const payments = [];
       snapshot.forEach(doc => {
         payments.push({
@@ -396,11 +347,11 @@ class PaymentService {
         hasMore: payments.length === limit
       };
     } catch (error) {
-      logger.error('Error getting payment history', { 
-        uid, 
-        error: error.message 
+      logger.error('Error getting payment history', {
+        uid,
+        error: error.message
       });
-      throw new Error(`Failed to get payment history: ${error.message}`);
+      throw new Error(`Failed to get payment history: ${error.message}`, { cause: error });
     }
   }
 
@@ -408,17 +359,14 @@ class PaymentService {
   async processRefund(uid, paymentIntentId, amount = null, reason = 'requested_by_customer') {
     try {
       // Get payment record
-      const paymentDoc = await this.db.collection('users').doc(uid)
-        .collection('payments')
-        .doc(paymentIntentId)
-        .get();
+      const paymentDoc = await this.db.collection('users').doc(uid).collection('payments').doc(paymentIntentId).get();
 
       if (!paymentDoc.exists) {
         throw new Error('Payment not found');
       }
 
       const payment = paymentDoc.data();
-      
+
       // Create refund in Stripe
       const refundData = {
         payment_intent: paymentIntentId,
@@ -432,7 +380,9 @@ class PaymentService {
       const refund = await this.stripe.refunds.create(refundData);
 
       // Update payment record
-      await this.db.collection('users').doc(uid)
+      await this.db
+        .collection('users')
+        .doc(uid)
         .collection('payments')
         .doc(paymentIntentId)
         .update({
@@ -440,11 +390,11 @@ class PaymentService {
           refundId: refund.id,
           refundAmount: amount || payment.amount,
           refundReason: reason,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          updatedAt: FieldValue.serverTimestamp()
         });
 
-      logger.info('Refund processed successfully', { 
-        uid, 
+      logger.info('Refund processed successfully', {
+        uid,
         paymentIntentId,
         refundId: refund.id,
         amount: amount || payment.amount
@@ -452,106 +402,12 @@ class PaymentService {
 
       return refund;
     } catch (error) {
-      logger.error('Error processing refund', { 
-        uid, 
+      logger.error('Error processing refund', {
+        uid,
         paymentIntentId,
-        error: error.message 
+        error: error.message
       });
-      throw new Error(`Failed to process refund: ${error.message}`);
-    }
-  }
-
-  // Update payment status in database
-  async _updatePaymentStatus(uid, paymentIntentId, status) {
-    try {
-      await this.db.collection('users').doc(uid)
-        .collection('payments')
-        .doc(paymentIntentId)
-        .update({
-          status,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-
-      // Also update in global payments collection
-      await this.db.collection('payments')
-        .doc(paymentIntentId)
-        .update({
-          status,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-    } catch (error) {
-      logger.error('Error updating payment status', { 
-        uid, 
-        paymentIntentId,
-        status,
-        error: error.message 
-      });
-      throw error;
-    }
-  }
-
-  // Update session status
-  async _updateSessionStatus(uid, sessionId, status) {
-    try {
-      await this.db.collection('users').doc(uid)
-        .collection('parkingSessions')
-        .doc(sessionId)
-        .update({
-          status,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-    } catch (error) {
-      logger.error('Error updating session status', { 
-        uid, 
-        sessionId,
-        status,
-        error: error.message 
-      });
-      throw error;
-    }
-  }
-
-  // Update user stats
-  async _updateUserStats(uid, amount) {
-    try {
-      await this.db.collection('users').doc(uid).update({
-        'stats.totalSpent': admin.firestore.FieldValue.increment(amount),
-        'stats.paymentsCompleted': admin.firestore.FieldValue.increment(1),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      });
-    } catch (error) {
-      logger.error('Error updating user stats', { 
-        uid, 
-        amount,
-        error: error.message 
-      });
-      throw error;
-    }
-  }
-
-  // Get payment record
-  async _getPaymentRecord(uid, paymentIntentId) {
-    try {
-      const doc = await this.db.collection('users').doc(uid)
-        .collection('payments')
-        .doc(paymentIntentId)
-        .get();
-
-      if (!doc.exists) {
-        throw new Error('Payment record not found');
-      }
-
-      return {
-        id: doc.id,
-        ...doc.data()
-      };
-    } catch (error) {
-      logger.error('Error getting payment record', { 
-        uid, 
-        paymentIntentId,
-        error: error.message 
-      });
-      throw error;
+      throw new Error(`Failed to process refund: ${error.message}`, { cause: error });
     }
   }
 }

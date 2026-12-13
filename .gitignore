@@ -1,47 +1,24 @@
-
-*.xcuserstate
+# macOS and Xcode
 .DS_Store
-IOS/Parking/.DS_Store
-IOS/Parking/Assets.xcassets/Bulletin Vectors/.DS_Store
-IOS/Pods/GoogleMaps/Maps/Frameworks/GoogleMapsCore.framework/GoogleMapsCore
-IOS/Pods/GoogleMaps/Maps/Frameworks/GoogleMapsCore.framework/GoogleMapsCore
-IOS/Pods/GoogleMaps/Maps/Frameworks/GoogleMapsCore.framework/GoogleMapsCore
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM*
+*.pbxproj.backup
+*.xcarchive
+*.mobileprovision
 
 # Swift Package Manager
 .build/
-Packages/
-Package.resolved
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
+.swiftpm/
 
-# Xcode
-*.xcuserstate
-*.xcuserdata/
-*.xcworkspace/xcshareddata/
-*.xcworkspace/xcuserdata/
-
-# iOS
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Swift
-*.swp
-*.swo
-*~
-
-# CocoaPods
-Pods/
-*.xcworkspace
-
-# Carthage
-Carthage/Build/
-
-# fastlane
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots/**/*.png
-fastlane/test_output
-
-# Code Injection
-iOSInjectionProject/
+# Local configuration
+GoogleService-Info.plist
+*.p12
+*.p8
+*.pem
+.env*
+*service-account*.json
+*firebase-adminsdk*.json

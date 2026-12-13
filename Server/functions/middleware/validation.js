@@ -4,7 +4,7 @@ import Joi from 'joi';
 function validateRequest(data, schema) {
   const { error, value } = schema.validate(data, {
     abortEarly: false,
-    stripUnknown: true,
+    stripUnknown: false,
     allowUnknown: false
   });
 
@@ -28,7 +28,11 @@ function validateRequest(data, schema) {
 
 // Common validation schemas
 const commonSchemas = {
-  uid: Joi.string().required().min(1).max(128),
+  uid: Joi.string()
+    .pattern(/^[A-Za-z0-9_-]+$/)
+    .required()
+    .min(1)
+    .max(128),
   email: Joi.string().email().required().max(255),
   timestamp: Joi.date().iso().required(),
   pagination: Joi.object({
@@ -55,7 +59,9 @@ const userSchemas = {
         darkMode: Joi.boolean().optional(),
         language: Joi.string().valid('en', 'es', 'fr', 'de', 'zh').optional()
       }).optional()
-    }).min(1).required()
+    })
+      .min(1)
+      .required()
   }),
 
   addVehicle: Joi.object({
@@ -63,7 +69,11 @@ const userSchemas = {
     vehicleData: Joi.object({
       make: Joi.string().required().max(50),
       model: Joi.string().required().max(50),
-      year: Joi.number().integer().min(1900).max(new Date().getFullYear() + 1).required(),
+      year: Joi.number()
+        .integer()
+        .min(1900)
+        .max(new Date().getFullYear() + 1)
+        .required(),
       color: Joi.string().required().max(30),
       licensePlate: Joi.string().required().max(20),
       vin: Joi.string().max(17).optional()
@@ -95,36 +105,48 @@ const parkingSchemas = {
       floor: Joi.string().max(50).optional(),
       spot: Joi.string().max(50).optional()
     }).required(),
-    rate: Joi.number().positive().max(1000).required(),
+    rate: Joi.number().valid(2).default(2),
     organization: Joi.string().max(100).required()
   }),
 
   endSession: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128)
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   getSession: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128)
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   getHistory: Joi.object({
     uid: commonSchemas.uid,
     limit: Joi.number().integer().min(1).max(100).default(20),
     offset: Joi.number().integer().min(0).default(0),
-    status: Joi.string().valid('active', 'completed', 'cancelled').optional()
+    status: Joi.string().valid('active', 'completed', 'cancelled', 'paid').optional()
   }),
 
   extendSession: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128),
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
     extensionMinutes: Joi.number().integer().min(1).max(1440).required() // Max 24 hours
   }),
 
   cancelSession: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128)
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   findSpots: Joi.object({
@@ -138,7 +160,10 @@ const parkingSchemas = {
 
   reserveSpot: Joi.object({
     uid: commonSchemas.uid,
-    spotId: Joi.string().required().max(128),
+    spotId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
     duration: Joi.number().integer().min(15).max(1440).default(60) // 15min to 24 hours
   })
 };
@@ -147,14 +172,26 @@ const parkingSchemas = {
 const paymentSchemas = {
   createIntent: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128),
-    paymentMethodId: Joi.string().required().max(128)
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
+    paymentMethodId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   confirmPayment: Joi.object({
     uid: commonSchemas.uid,
-    sessionId: Joi.string().required().max(128),
-    paymentIntentId: Joi.string().required().max(128)
+    sessionId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
+    paymentIntentId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   getMethods: Joi.object({
@@ -163,18 +200,27 @@ const paymentSchemas = {
 
   addMethod: Joi.object({
     uid: commonSchemas.uid,
-    paymentMethodId: Joi.string().required().max(128),
+    paymentMethodId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
     setAsDefault: Joi.boolean().default(false)
   }),
 
   removeMethod: Joi.object({
     uid: commonSchemas.uid,
-    paymentMethodId: Joi.string().required().max(128)
+    paymentMethodId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   setDefault: Joi.object({
     uid: commonSchemas.uid,
-    paymentMethodId: Joi.string().required().max(128)
+    paymentMethodId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128)
   }),
 
   getHistory: Joi.object({
@@ -186,14 +232,12 @@ const paymentSchemas = {
 
   processRefund: Joi.object({
     uid: commonSchemas.uid,
-    paymentIntentId: Joi.string().required().max(128),
+    paymentIntentId: Joi.string()
+      .pattern(/^[A-Za-z0-9_-]+$/)
+      .required()
+      .max(128),
     amount: Joi.number().positive().max(10000).optional(), // Max $10,000
-    reason: Joi.string().valid(
-      'requested_by_customer',
-      'duplicate',
-      'fraudulent',
-      'requested_by_customer'
-    ).default('requested_by_customer')
+    reason: Joi.string().valid('requested_by_customer', 'duplicate', 'fraudulent').default('requested_by_customer')
   })
 };
 
@@ -201,14 +245,9 @@ const paymentSchemas = {
 const notificationSchemas = {
   sendNotification: Joi.object({
     uid: commonSchemas.uid,
-    type: Joi.string().valid(
-      'welcome',
-      'session_complete',
-      'payment_success',
-      'payment_failure',
-      'parking_reminder',
-      'promotional'
-    ).required(),
+    type: Joi.string()
+      .valid('welcome', 'session_complete', 'payment_success', 'payment_failure', 'parking_reminder', 'promotional')
+      .required(),
     title: Joi.string().required().max(100),
     body: Joi.string().required().max(500),
     data: Joi.object().optional()
@@ -230,15 +269,17 @@ const notificationSchemas = {
     uid: commonSchemas.uid,
     limit: Joi.number().integer().min(1).max(100).default(20),
     offset: Joi.number().integer().min(0).default(0),
-    type: Joi.string().valid(
-      'welcome',
-      'session_complete',
-      'payment_success',
-      'payment_failure',
-      'parking_reminder',
-      'promotional',
-      'bulk'
-    ).optional()
+    type: Joi.string()
+      .valid(
+        'welcome',
+        'session_complete',
+        'payment_success',
+        'payment_failure',
+        'parking_reminder',
+        'promotional',
+        'bulk'
+      )
+      .optional()
   })
 };
 

@@ -1,0 +1,57 @@
+name: Driver and services
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the macOS host and test the driver
+        run: |
+          swift build
+          swift test
+          swift run Screenshots
+      - name: Compile both iOS configurations and asset catalogs
+        run: |
+          for config in Debug Release; do
+            xcodebuild -quiet -project Raedam/Raedam.xcodeproj -target Raedam \
+              -configuration "$config" -sdk iphoneos \
+              CODE_SIGNING_ALLOWED=NO build
+          done
+
+  services:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: Server
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Server/functions/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install dependencies, lint and test
+        run: |
+          npm ci
+          npm run build
+      - name: Exercise isolated Auth, Firestore and Functions emulators
+        run: npm exec --yes --package=firebase-tools@15.15.0 -- npm run integration
