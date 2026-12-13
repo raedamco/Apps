@@ -7,6 +7,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 udid=$1
+RECORD_RAW=${RECORD_RAW:-}
 for tool in xcrun axe ffmpeg; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
@@ -31,8 +32,8 @@ check_screen() {
         exit 1
     fi
 }
-check_screen 'Start parking'
-xcrun simctl io "$udid" screenshot "$captures/arrival.png"
+check_screen 'garage.riverplace'
+xcrun simctl io "$udid" screenshot "$captures/find.png"
 xcrun simctl io "$udid" recordVideo --codec=h264 "$captures/driver.mov" 2>"$captures/recorder.log" &
 recorder=$!
 attempts=0
@@ -48,7 +49,17 @@ done
 # Target controls by their accessibility identifiers. Keep each screen
 # readable at normal speed and leave the initial screen ready for another take.
 axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
-    --step "sleep 1.8" \
+    --step "sleep 3.15" \
+    --step "tap --id garage.riverplace --hold 0.16" \
+    --step "sleep 2.4"
+xcrun simctl io "$udid" screenshot "$captures/levels.png"
+axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
+    --step "tap --id level.2 --hold 0.16" \
+    --step "sleep 3.1"
+check_screen 'Start parking'
+xcrun simctl io "$udid" screenshot "$captures/arrival.png"
+axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
+    --step "sleep 0.3" \
     --step "tap --id visit.advance --hold 0.16" \
     --step "sleep 1.0" \
     --step "tap --id visit.skip --hold 0.16" \
@@ -66,10 +77,15 @@ sleep 0.4
 kill -INT "$recorder"
 wait "$recorder"
 recorder=
-check_screen 'Start parking'
+if [ -n "$RECORD_RAW" ]; then
+    cp "$captures/driver.mov" "$RECORD_RAW"
+fi
+check_screen 'garage.riverplace'
 
 # Capture a separate meter still to avoid interrupting the recorded taps.
 axe batch --udid "$udid" --ax-cache perStep --wait-timeout 3 \
+    --step "tap --id garage.riverplace" --step "sleep 0.6" \
+    --step "tap --id level.2" --step "sleep 0.6" \
     --step "tap --id visit.advance" --step "sleep 0.8" \
     --step "tap --id visit.skip" --step "sleep 0.6" \
     --step "tap --id visit.skip" --step "sleep 1"

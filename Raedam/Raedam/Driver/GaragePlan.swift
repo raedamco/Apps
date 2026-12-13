@@ -45,61 +45,88 @@ public struct Wordmark: View {
   }
 }
 
-/// Static floor plan for the sample garage. The selected bay matches the session.
+/// Every marked bay has the same availability as the selected level.
 struct GaragePlan: View {
-  var body: some View {
-    Canvas { context, size in
-      context.translateBy(x: size.width / 2, y: size.height / 2 - 14)
-      context.rotate(by: .degrees(-12))
-      let mark = Color.white.opacity(0.32)
-      for row in [-1, 1] {
-        for index in -6...6 {
-          let x = CGFloat(index * 52)
-          let y: CGFloat = row == 1 ? 39 : -127
-          let selected = row == 1 && index == 0
-          let stall = CGRect(x: x - 26, y: y, width: 52, height: 88)
-          context.stroke(Path(stall), with: .color(mark), lineWidth: 1)
-          if selected {
-            context.fill(Path(stall.insetBy(dx: 1, dy: 1)), with: .color(.signal.opacity(0.22)))
-            context.stroke(Path(stall), with: .color(.signal), lineWidth: 2)
-            context.draw(
-              Text(Image(systemName: "mappin.circle.fill"))
-                .font(.system(size: 30)).foregroundColor(.signal),
-              at: CGPoint(x: x, y: stall.midY - 3))
-          } else {
-            let label = (row == 1 ? "B" : "A") + String(12 + index)
-            context.draw(
-              Text(verbatim: label).font(.system(size: 13, weight: .medium, design: .monospaced))
-                .foregroundColor(.white.opacity(0.68)),
-              at: CGPoint(x: x, y: stall.midY))
-          }
-        }
-      }
+  let bay: Bay
+  let choose: (Bay) -> Void
 
-      var lane = Path()
-      lane.move(to: CGPoint(x: -320, y: 0))
-      lane.addLine(to: CGPoint(x: 320, y: 0))
-      context.stroke(lane, with: .color(mark), style: .init(lineWidth: 1.5, dash: [10, 8]))
-      for x in [-114, 114] {
-        context.draw(
-          Text(Image(systemName: "arrow.right")).font(.system(size: 23, weight: .bold))
-            .foregroundColor(.white), at: CGPoint(x: x, y: 0))
+  var body: some View {
+    VStack(spacing: 6) {
+      HStack {
+        Text(bay.levelName)
+        Spacer()
+        Text("\(bay.openings.count) of \(Bay.capacity) open").foregroundStyle(Color.signal)
+      }
+      .font(.system(size: 14, weight: .semibold)).padding(.bottom, 6)
+      row(0)
+      HStack {
+        Label("Stairs", systemImage: "stairs")
+        Image(systemName: "arrow.down.right").font(.caption)
+        Spacer()
+        Image(systemName: "arrow.right")
+        Spacer()
+        Image(systemName: "arrow.right")
+      }
+      .font(.system(size: 13, weight: .semibold)).frame(height: 23)
+      row(1)
+      row(2)
+      HStack {
+        Image(systemName: "arrow.left")
+        Spacer()
+        Image(systemName: "arrow.left")
+        Spacer()
+        Label("Ramp", systemImage: "arrow.turn.up.left")
+      }
+      .font(.system(size: 13, weight: .semibold)).frame(height: 23)
+      row(3)
+      HStack(spacing: 6) {
+        Circle().fill(Color.signal).frame(width: 8)
+        Text("Selected")
+        Spacer()
+        Circle().stroke(Color.signal).frame(width: 8)
+        Text("Open")
+        Spacer()
+        Circle().fill(Color.white.opacity(0.35)).frame(width: 8)
+        Text("Occupied")
+      }
+      .font(.system(size: 12)).frame(height: 18).padding(.top, 6)
+    }
+    .foregroundStyle(.white)
+    .padding(16)
+    .background(Color.ink, in: RoundedRectangle(cornerRadius: 23))
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Garage plan, \(bay.levelName)")
+  }
+
+  private func row(_ row: Int) -> some View {
+    HStack(spacing: 3) {
+      ForEach(1...10, id: \.self) { column in
+        let number = row * 10 + column
+        let selected = number == bay.number
+        let open = bay.openings.contains(number)
+        let label = Bay.label(number)
+        Button {
+          if let next = bay.selecting(number) { choose(next) }
+        } label: {
+          Text(label)
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .minimumScaleFactor(0.64)
+            .lineLimit(1)
+            .foregroundStyle(selected ? Color.ink : open ? .signal : .white.opacity(0.5))
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(
+              selected ? Color.signal : Color.white.opacity(0.09),
+              in: RoundedRectangle(cornerRadius: 5)
+            )
+            .overlay {
+              RoundedRectangle(cornerRadius: 5)
+                .stroke(open ? Color.signal : .white.opacity(0.18), lineWidth: 1)
+            }
+        }
+        .disabled(!open)
+        .accessibilityLabel("\(label), \(selected ? "selected" : open ? "open" : "occupied")")
+        .accessibilityIdentifier("bay.\(label)")
       }
     }
-    .overlay {
-      VStack(spacing: -4) {
-        Text(Visit.stall).font(.system(size: 28, weight: .bold, design: .rounded))
-          .foregroundStyle(Color.ink).padding(.horizontal, 16).padding(.vertical, 9)
-          .background(Color.signal, in: RoundedRectangle(cornerRadius: 14))
-        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 18)).foregroundStyle(
-          Color.signal)
-      }
-      .offset(x: 5, y: -16)
-    }
-    .frame(height: 212)
-    .background(Color.ink, in: RoundedRectangle(cornerRadius: 24))
-    .clipShape(RoundedRectangle(cornerRadius: 24))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Garage plan, \(Visit.floor), space \(Visit.stall)")
   }
 }

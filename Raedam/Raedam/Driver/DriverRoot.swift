@@ -41,7 +41,8 @@ public struct DriverRoot: View {
         List(journal.history) { visit in
           HStack {
             VStack(alignment: .leading, spacing: 5) {
-              Text(Visit.garage).font(.headline)
+              Text(visit.bay.garage.name).font(.headline)
+              Text("\(visit.bay.levelName) · \(visit.bay.label)").font(.caption)
               Text(visit.start.formatted(date: .abbreviated, time: .shortened))
                 .font(.subheadline).foregroundStyle(.secondary)
             }
